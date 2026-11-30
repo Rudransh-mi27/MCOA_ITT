@@ -27,7 +27,10 @@ bool firstAlertSent = false; // Boot hone ke turant baad pehla alert bina 30s wa
 const unsigned long ALERT_INTERVAL = 30000; // Emergency alert har 30s me ek baar dispatch hoga
 
 unsigned long lastTelemetryTime = 0;
-const unsigned long TELEMETRY_INTERVAL = 3000; // Live reading har 3 second me website ko jayegi
+const unsigned long TELEMETRY_INTERVAL = 1500; // 1.5s send interval taaki website par 2 second ke andar update ho
+
+// Persistent TLS client for fast keep-alive live telemetry
+WiFiClientSecure liveClient;
 
 void setup() {
   Serial.begin(115200);
@@ -93,10 +96,10 @@ void loop() {
     noTone(BUZZER_PIN);      // 🔇 Hardware Buzzer OFF (Safe)
   }
 
-  // 3. CONTINUOUS LIVE TELEMETRY (Har 2 second me website dashboard par live needle update)
-  if (millis() - lastTelemetryTime > TELEMETRY_INTERVAL) {
-    sendLiveTelemetry(gasValue);
+  // 3. CONTINUOUS LIVE TELEMETRY (Website par <= 2 second me update ke liye)
+  if (millis() - lastTelemetryTime >= TELEMETRY_INTERVAL) {
     lastTelemetryTime = millis();
+    sendLiveTelemetry(gasValue);
   }
 
   delay(300);
@@ -147,11 +150,12 @@ bool sendEmergencyAlert(int gasLevel) {
 void sendLiveTelemetry(int gasLevel) {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  WiFiClientSecure client;
-  client.setInsecure(); // Render HTTPS SSL connection bina kisi error ke allow kare
+  liveClient.setInsecure(); // Render HTTPS SSL connection bina kisi error ke allow kare
 
   HTTPClient http;
-  http.begin(client, liveTelemetryUrl);
+  http.setReuse(true);
+  http.setTimeout(3000); // 3s timeout taaki loop fast rahe
+  http.begin(liveClient, liveTelemetryUrl);
   http.addHeader("Content-Type", "application/json");
 
   String payload = "{"

@@ -645,11 +645,11 @@
       tbody.innerHTML = html;
     }
 
-    // Auto-Sync Every 1 Second
+    // Auto-Sync Every 500ms for < 2s End-to-End Live Updates
     window.addEventListener('load', () => {
       drawSpeedometer(240, 4000);
       fetchDashboardData();
-      setInterval(fetchDashboardData, 1000);
+      setInterval(fetchDashboardData, 500);
 
       document.body.addEventListener('click', () => {
         getAudioContext();
