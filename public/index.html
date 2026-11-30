@@ -472,12 +472,13 @@
 
       // Clamp value
       const clampedVal = Math.max(0, Math.min(value, max));
-      const needleAngle = startAngle + (clampedVal / max) * Math.PI;
+      // Needle points straight UP at rotation 0, so map [0..max] to [-PI/2 .. +PI/2]
+      const needleRotation = (clampedVal / max - 0.5) * Math.PI;
 
       // Draw Needle
       ctx.save();
       ctx.translate(centerX, centerY);
-      ctx.rotate(needleAngle - Math.PI / 2);
+      ctx.rotate(needleRotation);
 
       ctx.beginPath();
       ctx.moveTo(-5, 0);
@@ -644,11 +645,11 @@
       tbody.innerHTML = html;
     }
 
-    // Auto-Sync Every 1 Second
+    // Auto-Sync Every 500ms for < 2s End-to-End Live Updates
     window.addEventListener('load', () => {
       drawSpeedometer(240, 4000);
       fetchDashboardData();
-      setInterval(fetchDashboardData, 1000);
+      setInterval(fetchDashboardData, 500);
 
       document.body.addEventListener('click', () => {
         getAudioContext();

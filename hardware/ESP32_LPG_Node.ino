@@ -23,10 +23,14 @@ const char* deviceSecret = "esp32_super_secret_key_123";
 
 // Timers
 unsigned long lastAlertTime = 0;
+bool firstAlertSent = false; // Boot hone ke turant baad pehla alert bina 30s wait kiye bhejne ke liye
 const unsigned long ALERT_INTERVAL = 30000; // Emergency alert har 30s me ek baar dispatch hoga
 
 unsigned long lastTelemetryTime = 0;
-const unsigned long TELEMETRY_INTERVAL = 3000; // Live reading har 3 second me website ko jayegi
+const unsigned long TELEMETRY_INTERVAL = 1500; // 1.5s send interval taaki website par 2 second ke andar update ho
+
+// Persistent TLS client for fast keep-alive live telemetry
+WiFiClientSecure liveClient;
 
 void setup() {
   Serial.begin(115200);
@@ -77,21 +81,25 @@ void loop() {
   if (gasValue > threshold) {
     tone(BUZZER_PIN, 2500);  // 🔊 Hardware Buzzer ON
 
-    // Emergency SMS / WhatsApp / Pushover Dispatch (Cooldown: 30s)
-    if (millis() - lastAlertTime > ALERT_INTERVAL) {
+    // Pehla alert turant bheje (boot ke 30s ke andar bhi!), uske baad 30s cooldown
+    if (!firstAlertSent || (millis() - lastAlertTime > ALERT_INTERVAL)) {
       Serial.println("🚨 [EMERGENCY] Leak Detected! Dispatching to Render Cloud...");
-      sendEmergencyAlert(gasValue);
-      lastAlertTime = millis();
+      if (sendEmergencyAlert(gasValue)) {
+        firstAlertSent = true;
+        lastAlertTime = millis();
+      } else {
+        Serial.println("⚠️ Alert send failed, will retry!");
+      }
     }
   } 
   else {
     noTone(BUZZER_PIN);      // 🔇 Hardware Buzzer OFF (Safe)
   }
 
-  // 3. CONTINUOUS LIVE TELEMETRY (Har 2 second me website dashboard par live needle update)
-  if (millis() - lastTelemetryTime > TELEMETRY_INTERVAL) {
-    sendLiveTelemetry(gasValue);
+  // 3. CONTINUOUS LIVE TELEMETRY (Website par <= 2 second me update ke liye)
+  if (millis() - lastTelemetryTime >= TELEMETRY_INTERVAL) {
     lastTelemetryTime = millis();
+    sendLiveTelemetry(gasValue);
   }
 
   delay(300);
@@ -100,13 +108,17 @@ void loop() {
 // -------------------------------------------------------------
 // Function 1: Emergency Alert Dispatch (SMS + WhatsApp + Pushover)
 // -------------------------------------------------------------
-void sendEmergencyAlert(int gasLevel) {
-  if (WiFi.status() != WL_CONNECTED) return;
+bool sendEmergencyAlert(int gasLevel) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("⚠️ Cannot send alert: WiFi disconnected!");
+    return false;
+  }
 
   WiFiClientSecure client;
   client.setInsecure(); // Render HTTPS SSL connection bina kisi error ke allow kare
 
   HTTPClient http;
+  http.setTimeout(10000); // 10s timeout for cloud HTTPS
   http.begin(client, emergencyUrl);
   http.addHeader("Content-Type", "application/json");
   http.addHeader("x-device-secret", deviceSecret);
@@ -122,7 +134,14 @@ void sendEmergencyAlert(int gasLevel) {
   int code = http.POST(payload);
   Serial.print("🚨 Cloud Emergency Alert Sent -> Response Code: ");
   Serial.println(code);
+  if (code > 0) {
+    Serial.println(http.getString());
+  } else {
+    Serial.print("❌ HTTP Error: ");
+    Serial.println(http.errorToString(code));
+  }
   http.end();
+  return (code >= 200 && code < 300);
 }
 
 // -------------------------------------------------------------
@@ -131,11 +150,12 @@ void sendEmergencyAlert(int gasLevel) {
 void sendLiveTelemetry(int gasLevel) {
   if (WiFi.status() != WL_CONNECTED) return;
 
-  WiFiClientSecure client;
-  client.setInsecure(); // Render HTTPS SSL connection bina kisi error ke allow kare
+  liveClient.setInsecure(); // Render HTTPS SSL connection bina kisi error ke allow kare
 
   HTTPClient http;
-  http.begin(client, liveTelemetryUrl);
+  http.setReuse(true);
+  http.setTimeout(3000); // 3s timeout taaki loop fast rahe
+  http.begin(liveClient, liveTelemetryUrl);
   http.addHeader("Content-Type", "application/json");
 
   String payload = "{"
